@@ -15,7 +15,7 @@
     }
   },
   "bin": {
-    "supafuse": "./dist/cli.js"
+    "supafuse": "dist/cli.js"
   },
   "files": [
     "dist"
