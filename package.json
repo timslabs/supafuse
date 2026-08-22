@@ -48,9 +48,5 @@
     "postgrest",
     "rls",
     "egress"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/supafuse/supafuse.git"
-  }
+  ]
 }
