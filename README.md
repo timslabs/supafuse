@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="supafuse" width="96" />
+</p>
+
 # Supafuse
 
 Cache, dedupe, and optionally rate-limit `supabase-js` / PostgREST requests.
