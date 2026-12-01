@@ -333,7 +333,7 @@ export function createGuardedFetch(
       return blocked
     }
 
-    const inflight = pending.start(cacheKey, async (signal) => {
+    const load = async (signal?: AbortSignal) => {
       gate.acquire()
       try {
         const response = await baseFetch(request.url, {
@@ -346,9 +346,13 @@ export function createGuardedFetch(
       } finally {
         gate.release()
       }
-    })
+    }
 
-    const buffered = await inflight.join(usableSignal(request.signal))
+    const buffered = classification.dedupable
+      ? await pending
+          .start(cacheKey, (signal) => load(signal))
+          .join(usableSignal(request.signal))
+      : await load(usableSignal(request.signal))
     const responseBytes = buffered.body.byteLength
     metrics.network(responseBytes, classification.table)
     await gate.recordNetworkBytes(request, classification, responseBytes)

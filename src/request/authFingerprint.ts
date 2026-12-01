@@ -3,12 +3,17 @@ import { sha256Hex } from "../utils/hash"
 import { decodeJwtPayload, extractBearerToken } from "../utils/jwt"
 
 const ANON_FINGERPRINT = "anon"
+const PUBLISHABLE_KEY_PREFIX = "sb_publishable_"
 
 export async function createAuthContext(
   authorization?: string
 ): Promise<AuthContext> {
   const token = extractBearerToken(authorization)
   if (!token) {
+    return { kind: "anonymous", fingerprint: ANON_FINGERPRINT }
+  }
+
+  if (token.startsWith(PUBLISHABLE_KEY_PREFIX)) {
     return { kind: "anonymous", fingerprint: ANON_FINGERPRINT }
   }
 

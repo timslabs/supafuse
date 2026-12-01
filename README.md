@@ -73,7 +73,7 @@ supabase.from("products").select("*").eq("category", "laptop")
 supabase.from("products").select("*").eq("id", 4)
 ```
 
-Anonymous reads are cached. User A and user B never share a cached body.
+Anonymous reads are cached, including requests that send an `sb_publishable_` key. User A and user B never share a cached body.
 
 A successful insert, update, delete, or upsert on `products` from this client drops every cached `products` query. A failed write leaves the cache alone. Writes from other clients (Dashboard, another app) are only seen if [Realtime invalidation](#realtime-invalidation) is on.
 
@@ -99,7 +99,7 @@ Default adapter is an in-memory LRU (`maxEntries: 500`).
 
 ## Dedupe
 
-If several callers fire the same request at the same time, one network call is made. The others wait and each get their own `Response` copy. Dedupe has no TTL.
+If several callers fire the same select at the same time, one network call is made. The others wait and each get their own `Response` copy. Inserts, updates, deletes, and RPCs are never deduped. Dedupe has no TTL.
 
 ```ts
 createGuardedClient(url, key, { dedupe: false })

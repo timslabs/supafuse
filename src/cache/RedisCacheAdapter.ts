@@ -73,8 +73,8 @@ export class RedisCacheAdapter implements CacheAdapter {
       }
     }
     await Promise.all([...keys].map((key) => this.delete(key)))
-    if (tags.length > 0) {
-      await this.client.del(...tags.map((tag) => this.tagKey(tag)))
+    for (const tag of tags) {
+      await this.client.del(this.tagKey(tag))
     }
   }
 

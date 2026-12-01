@@ -12,10 +12,12 @@ export class UpstashCacheAdapter implements CacheAdapter {
   readonly name = "upstash"
   private readonly prefix: string
   private readonly fetchImpl: typeof fetch
+  private readonly pipelineUrl: string
 
   constructor(private readonly options: UpstashCacheAdapterOptions) {
     this.prefix = options.prefix ?? "sf"
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis)
+    this.pipelineUrl = `${options.url.replace(/\/+$/, "")}/pipeline`
   }
 
   async get(key: string): Promise<CacheEntry | null> {
@@ -87,7 +89,7 @@ export class UpstashCacheAdapter implements CacheAdapter {
   }
 
   private async pipeline(commands: (string | number)[][]): Promise<unknown[]> {
-    const response = await this.fetchImpl(this.options.url, {
+    const response = await this.fetchImpl(this.pipelineUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.options.token}`,
@@ -96,16 +98,23 @@ export class UpstashCacheAdapter implements CacheAdapter {
       body: JSON.stringify(commands),
     })
 
-    if (!response.ok) {
-      throw new Error(`[supafuse] Upstash request failed (${response.status})`)
+    const payload = (await response.json().catch(() => null)) as unknown
+    if (!response.ok || !Array.isArray(payload)) {
+      const error = (payload as { error?: unknown } | null)?.error
+      throw new Error(
+        `[supafuse] Upstash request failed (${response.status})${error ? `: ${String(error)}` : ""}`
+      )
     }
 
-    const payload = (await response.json()) as { result?: unknown; error?: string }
-    if (payload.error) {
-      throw new Error(`[supafuse] Upstash error: ${payload.error}`)
-    }
-
-    return Array.isArray(payload.result) ? payload.result : [payload.result]
+    return payload.map((item, index) => {
+      const entry = item as { result?: unknown; error?: unknown } | null
+      if (entry && entry.error !== undefined) {
+        throw new Error(
+          `[supafuse] Upstash ${String(commands[index]?.[0] ?? "command")} error: ${String(entry.error)}`
+        )
+      }
+      return entry?.result
+    })
   }
 }
 

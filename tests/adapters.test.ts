@@ -18,6 +18,25 @@ describe("RedisCacheAdapter", () => {
     expect(await adapter.get("k1")).toBeNull()
     expect(await adapter.get("k2")).toBeNull()
   })
+
+  it("deletes each tag key on its own so a cluster client avoids CROSSSLOT", async () => {
+    const redis = createMemoryRedis()
+    const batches: string[][] = []
+    const del = redis.del.bind(redis)
+    redis.del = async (...keys) => {
+      batches.push(keys)
+      return del(...keys)
+    }
+    const adapter = new RedisCacheAdapter(redis)
+
+    await adapter.set("k1", entry("products", "one"), 30)
+    await adapter.deleteByTags(["table:public.products", "table:products"])
+
+    expect(batches.every((keys) => keys.length === 1)).toBe(true)
+    expect(batches.map((keys) => keys[0])).toEqual(
+      expect.arrayContaining(["sf:tag:table:public.products", "sf:tag:table:products"])
+    )
+  })
 })
 
 describe("UpstashCacheAdapter", () => {
@@ -26,12 +45,13 @@ describe("UpstashCacheAdapter", () => {
     const sets = new Map<string, Set<string>>()
 
     const adapter = new UpstashCacheAdapter({
-      url: "https://example.upstash.io",
+      url: "https://example.upstash.io/",
       token: "upstash-token",
-      fetch: async (_input, init) => {
+      fetch: async (input, init) => {
+        expect(String(input)).toBe("https://example.upstash.io/pipeline")
         const commands = JSON.parse(String(init?.body)) as (string | number)[][]
         const results = commands.map((command) => applyCommand(store, sets, command))
-        return new Response(JSON.stringify({ result: results }), {
+        return new Response(JSON.stringify(results.map((result) => ({ result }))), {
           status: 200,
           headers: { "content-type": "application/json" },
         })
@@ -42,6 +62,17 @@ describe("UpstashCacheAdapter", () => {
     expect((await adapter.get("k1"))?.metadata?.table).toBe("products")
     await adapter.deleteByTags(["table:products"])
     expect(await adapter.get("k1")).toBeNull()
+  })
+
+  it("throws the per-command Upstash error", async () => {
+    const adapter = new UpstashCacheAdapter({
+      url: "https://example.upstash.io",
+      token: "upstash-token",
+      fetch: async () =>
+        new Response(JSON.stringify([{ error: "WRONGTYPE" }]), { status: 200 }),
+    })
+
+    await expect(adapter.get("k1")).rejects.toThrow("[supafuse] Upstash GET error: WRONGTYPE")
   })
 })
 

@@ -47,6 +47,40 @@ describe("cache safety", () => {
     expect(mock.calls).toBe(2)
   })
 
+  it("caches reads that send an sb_publishable key", async () => {
+    const mock = createMockFetch(() => jsonResponse([{ id: 1 }]))
+    const guard = createTestGuard(mock)
+    const headers = {
+      authorization: "Bearer sb_publishable_example",
+      apikey: "sb_publishable_example",
+    }
+
+    await guard.fetch(restUrl("products"), { headers })
+    await guard.fetch(restUrl("products"), {
+      headers: {
+        authorization: "Bearer sb_publishable_other",
+        apikey: "sb_publishable_other",
+      },
+    })
+
+    expect(mock.calls).toBe(1)
+    expect(guard.controller.stats().cacheHits).toBe(1)
+  })
+
+  it("does not cache reads that send an sb_secret key", async () => {
+    const mock = createMockFetch(() => jsonResponse([{ secret: true }]))
+    const guard = createTestGuard(mock)
+    const headers = {
+      authorization: "Bearer sb_secret_example",
+      apikey: "sb_secret_example",
+    }
+
+    await guard.fetch(restUrl("orders"), { headers })
+    await guard.fetch(restUrl("orders"), { headers })
+
+    expect(mock.calls).toBe(2)
+  })
+
   it("does not cache service-role responses", async () => {
     const mock = createMockFetch(() => jsonResponse([{ secret: true }]))
     const guard = createTestGuard(mock)

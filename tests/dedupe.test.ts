@@ -44,6 +44,67 @@ describe("in-flight deduplication", () => {
     expect(mock.calls).toBe(2)
   })
 
+  it("does not collapse concurrent identical inserts", async () => {
+    const mock = createMockFetch(async () => {
+      await delay(30)
+      return jsonResponse({ id: 1 }, { status: 201 })
+    })
+    const guard = createTestGuard(mock)
+
+    await Promise.all([
+      guard.fetch(restUrl("products"), {
+        method: "POST",
+        headers: anonHeaders(),
+        body: "{}",
+      }),
+      guard.fetch(restUrl("products"), {
+        method: "POST",
+        headers: anonHeaders(),
+        body: "{}",
+      }),
+    ])
+
+    expect(mock.calls).toBe(2)
+  })
+
+  it("does not collapse concurrent identical RPCs", async () => {
+    const mock = createMockFetch(async () => {
+      await delay(30)
+      return jsonResponse({ ok: true })
+    })
+    const guard = createTestGuard(mock)
+
+    await Promise.all([
+      guard.fetch(restUrl("rpc/get_stats"), {
+        method: "POST",
+        headers: anonHeaders(),
+        body: "{}",
+      }),
+      guard.fetch(restUrl("rpc/get_stats"), {
+        method: "POST",
+        headers: anonHeaders(),
+        body: "{}",
+      }),
+    ])
+
+    expect(mock.calls).toBe(2)
+  })
+
+  it("does not collapse concurrent reads when dedupe is disabled", async () => {
+    const mock = createMockFetch(async () => {
+      await delay(30)
+      return jsonResponse([{ id: 1 }])
+    })
+    const guard = createTestGuard(mock, { dedupe: false })
+
+    await Promise.all([
+      guard.fetch(restUrl("products"), { headers: anonHeaders() }),
+      guard.fetch(restUrl("products"), { headers: anonHeaders() }),
+    ])
+
+    expect(mock.calls).toBe(2)
+  })
+
   it("does not reuse an in-flight request after it completes", async () => {
     const mock = createMockFetch(() => jsonResponse([{ id: 1 }]))
     const guard = createTestGuard(mock, { cache: false })

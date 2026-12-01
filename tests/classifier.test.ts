@@ -67,6 +67,27 @@ describe("request classification", () => {
     })
   })
 
+  it("treats an sb_publishable key as anonymous and leaves sb_secret uncached", async () => {
+    const publishable = await normalizeRequest(restUrl("products"), {
+      headers: {
+        authorization: "Bearer sb_publishable_example",
+        apikey: "sb_publishable_example",
+      },
+    })
+    const secret = await normalizeRequest(restUrl("products"), {
+      headers: {
+        authorization: "Bearer sb_secret_example",
+        apikey: "sb_secret_example",
+      },
+    })
+    const config = resolveGuardConfig(PROJECT_URL)
+
+    expect(publishable.auth).toMatchObject({ kind: "anonymous", fingerprint: "anon" })
+    expect(classifyRequest(publishable, config).cacheable).toBe(true)
+    expect(secret.auth.kind).toBe("unknown")
+    expect(classifyRequest(secret, config).cacheable).toBe(false)
+  })
+
   it("does not cache authenticated reads unless opted in", async () => {
     const request = await normalizeRequest(restUrl("orders"), {
       headers: userHeaders("user-a"),
