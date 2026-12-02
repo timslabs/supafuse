@@ -1,6 +1,6 @@
 {
   "name": "supafuse",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Cache, dedupe, and rate-limit supabase-js / PostgREST requests.",
   "license": "MIT",
   "type": "module",
