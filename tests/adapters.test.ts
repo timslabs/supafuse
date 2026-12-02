@@ -37,6 +37,158 @@ describe("RedisCacheAdapter", () => {
       expect.arrayContaining(["sf:tag:table:public.products", "sf:tag:table:products"])
     )
   })
+
+  it("sends cache writes through pipeline() in one exec", async () => {
+    const commands: string[][] = []
+    let directCalls = 0
+    const redis = {
+      async get() {
+        directCalls += 1
+        return null
+      },
+      async set() {
+        directCalls += 1
+        return "OK"
+      },
+      async del() {
+        directCalls += 1
+      },
+      async expire() {
+        directCalls += 1
+        return 1
+      },
+      async sadd() {
+        directCalls += 1
+        return 1
+      },
+      pipeline() {
+        const batch: string[][] = []
+        const api = {
+          set(key: string, value: string) {
+            batch.push(["SET", key, value])
+            return api
+          },
+          expire(key: string, seconds: number) {
+            batch.push(["EXPIRE", key, String(seconds)])
+            return api
+          },
+          sadd(key: string, member: string) {
+            batch.push(["SADD", key, member])
+            return api
+          },
+          async exec() {
+            commands.push(...batch)
+            return batch.map(() => [null, "OK"])
+          },
+        }
+        return api
+      },
+    }
+    const adapter = new RedisCacheAdapter(redis)
+    const value = entry("products", "one")
+    value.tags = ["table:public.products", "table:products"]
+
+    await adapter.set("k1", value, 30)
+
+    expect(directCalls).toBe(0)
+    expect(commands.map((command) => command[0])).toEqual([
+      "SET",
+      "EXPIRE",
+      "SADD",
+      "EXPIRE",
+      "SADD",
+      "EXPIRE",
+    ])
+    expect(commands[0]?.slice(1, 2)).toEqual(["sf:entry:k1"])
+    expect(commands[1]?.slice(1)).toEqual(["sf:entry:k1", "30"])
+    expect(commands[2]?.slice(1)).toEqual(["sf:tag:table:public.products", "k1"])
+    expect(commands[4]?.slice(1)).toEqual(["sf:tag:table:products", "k1"])
+  })
+
+  it("throws the first pipeline command error", async () => {
+    const redis = {
+      async get() {
+        return null
+      },
+      async set() {
+        return "OK"
+      },
+      async del() {},
+      pipeline() {
+        return {
+          set() {
+            return this
+          },
+          async exec() {
+            return [[new Error("READONLY"), null]]
+          },
+        }
+      },
+    }
+    const adapter = new RedisCacheAdapter(redis)
+
+    await expect(adapter.set("k1", entry("products", "one"), 30)).rejects.toThrow("READONLY")
+  })
+
+  it("does not wait for each Redis reply when the client has no pipeline", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const started: string[] = []
+    const run = async (name: string) => {
+      started.push(name)
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      inFlight -= 1
+    }
+    const redis: RedisLike = {
+      async get() {
+        return null
+      },
+      set: () => run("set"),
+      async del() {},
+      expire: () => run("expire"),
+      sadd: () => run("sadd"),
+    }
+    const adapter = new RedisCacheAdapter(redis)
+    const value = entry("products", "one")
+    value.tags = ["table:public.products", "table:products"]
+
+    await adapter.set("k1", value, 30)
+
+    expect(started).toEqual(["set", "expire", "sadd", "expire", "sadd", "expire"])
+    expect(maxInFlight).toBe(6)
+  })
+
+  it.each([
+    ["+1 ms each way", 2.52],
+    ["+3 ms each way", 7.92],
+  ] as const)(
+    "cold-miss write with %s stays within one round trip",
+    async (_profile, rttMs) => {
+      const serial = await median(5, () => serialRoundTrips(rttMs, COLD_MISS_COMMANDS))
+      const pipelined = await median(5, async () => {
+        const redis = createDelayedPipelineRedis(rttMs)
+        const adapter = new RedisCacheAdapter(redis)
+        const started = performance.now()
+        await adapter.set("k1", coldMissEntry(), 300)
+        expect(redis.execs).toBe(1)
+        expect(redis.queued).toBe(COLD_MISS_COMMANDS)
+        return performance.now() - started
+      })
+      const overlapped = await median(5, async () => {
+        const redis = createDelayedRedis(rttMs)
+        const adapter = new RedisCacheAdapter(redis)
+        const started = performance.now()
+        await adapter.set("k1", coldMissEntry(), 300)
+        expect(redis.commands).toBe(COLD_MISS_COMMANDS)
+        return performance.now() - started
+      })
+
+      expect(pipelined / serial).toBeLessThan(1 / 3)
+      expect(overlapped / serial).toBeLessThan(1 / 3)
+    }
+  )
 })
 
 describe("UpstashCacheAdapter", () => {
@@ -75,6 +227,107 @@ describe("UpstashCacheAdapter", () => {
     await expect(adapter.get("k1")).rejects.toThrow("[supafuse] Upstash GET error: WRONGTYPE")
   })
 })
+
+const COLD_MISS_COMMANDS = 14
+
+function coldMissEntry(): CacheEntry {
+  const value = entry("products", "x".repeat(4109))
+  value.tags = [
+    "project:xyz",
+    "user:anon",
+    "schema:public",
+    "table:public.products",
+    "table:products",
+    "operation:select",
+  ]
+  return value
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function serialRoundTrips(rttMs: number, count: number): Promise<number> {
+  const started = performance.now()
+  for (let index = 0; index < count; index += 1) {
+    await delay(rttMs)
+  }
+  return performance.now() - started
+}
+
+async function median(samples: number, run: () => Promise<number>): Promise<number> {
+  const values: number[] = []
+  for (let index = 0; index < samples; index += 1) {
+    values.push(await run())
+  }
+  values.sort((left, right) => left - right)
+  return values[Math.floor(samples / 2)] ?? 0
+}
+
+function createDelayedRedis(rttMs: number): RedisLike & { commands: number } {
+  const redis = {
+    commands: 0,
+    async get() {
+      return null
+    },
+    async set() {
+      redis.commands += 1
+      await delay(rttMs)
+      return "OK"
+    },
+    async del() {},
+    async expire() {
+      redis.commands += 1
+      await delay(rttMs)
+      return 1
+    },
+    async sadd() {
+      redis.commands += 1
+      await delay(rttMs)
+      return 1
+    },
+  }
+  return redis
+}
+
+function createDelayedPipelineRedis(rttMs: number): RedisLike & { execs: number; queued: number } {
+  const redis = {
+    execs: 0,
+    queued: 0,
+    async get() {
+      return null
+    },
+    async set() {
+      throw new Error("cache write used a direct SET")
+    },
+    async del() {},
+    pipeline() {
+      const batch: string[] = []
+      const api = {
+        set() {
+          batch.push("SET")
+          return api
+        },
+        expire() {
+          batch.push("EXPIRE")
+          return api
+        },
+        sadd() {
+          batch.push("SADD")
+          return api
+        },
+        async exec() {
+          redis.queued += batch.length
+          redis.execs += 1
+          await delay(rttMs)
+          return batch.map(() => [null, "OK"] as [null, string])
+        },
+      }
+      return api
+    },
+  }
+  return redis
+}
 
 function entry(table: string, id: string): CacheEntry {
   return {

@@ -173,7 +173,7 @@ createGuardedClient(url, key, {
 })
 ```
 
-`RedisCacheAdapter` / `RedisRateLimitStore` accept ioredis, node-redis, or any client with `get` / `set` / `del` (set operations optional, camelCase or snake_case). Key prefix defaults to `sf` (cache) and `sf:rl` (rate limit).
+`RedisCacheAdapter` / `RedisRateLimitStore` accept ioredis, node-redis, or any client with `get` / `set` / `del` (set operations optional, camelCase or snake_case). Cache writes go out together: an ioredis `pipeline()` is one round trip, and other clients are issued the same commands without waiting for each reply. Key prefix defaults to `sf` (cache) and `sf:rl` (rate limit).
 
 Custom adapters implement `CacheAdapter`: `get`, `set`, `delete`, and optionally `deleteByTags`, `clear`, `inspect`. If `deleteByTags` is missing, table invalidation is a no-op on that adapter.
 
